@@ -3,6 +3,8 @@ package com.nazmul.nplay
 import android.content.Intent
 import android.media.MediaScannerConnection
 import android.net.Uri
+import android.os.Build
+import android.os.Bundle
 import android.os.Environment
 import android.provider.OpenableColumns
 import android.provider.Settings
@@ -15,6 +17,20 @@ import java.io.FileOutputStream
 
 class MainActivity : AudioServiceActivity() {
     private var openChannel: MethodChannel? = null
+
+    // Let the video draw all the way to the edges, under the front-camera
+    // cutout/punch-hole too, in fullscreen immersive mode — matching how
+    // PLAYit/MX Player fill the whole screen instead of stopping short of
+    // the camera.
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val lp = window.attributes
+            lp.layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            window.attributes = lp
+        }
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
