@@ -13,7 +13,13 @@ late NPlayHandler handler;
 /// working when the app is in the background.
 class NPlayHandler extends BaseAudioHandler with SeekHandler {
   final Player player = Player();
-  late final VideoController video = VideoController(player);
+  // Assigned eagerly in the constructor body below (not lazily on first
+  // use) so the native video texture is warmed up immediately when the
+  // app starts, well before the person opens their first video — that
+  // lazy-init race was causing the first video played after opening the
+  // app to show a black screen (audio playing, no picture) until the
+  // person backed out and opened it a second time.
+  late final VideoController video;
 
   List<MediaEntry> entries = [];
   final ValueNotifier<MediaEntry?> current = ValueNotifier<MediaEntry?>(null);
@@ -21,6 +27,7 @@ class NPlayHandler extends BaseAudioHandler with SeekHandler {
   int _lastPush = 0;
 
   NPlayHandler() {
+    video = VideoController(player);
     _initVolume();
     player.stream.playing.listen((_) => _push());
     player.stream.rate.listen((_) => _push());
@@ -29,6 +36,16 @@ class NPlayHandler extends BaseAudioHandler with SeekHandler {
       final n = DateTime.now().millisecondsSinceEpoch;
       if (n - _lastPush > 4000) _push();
     });
+  }
+
+  /// Called by audio_service when the app's task is swiped away from the
+  /// recent-apps list — unlike just leaving the app (background play),
+  /// this means the person is actually done, so fully stop playback
+  /// instead of letting it keep running in the background forever.
+  @override
+  Future<void> onTaskRemoved() async {
+    await player.pause();
+    await super.onTaskRemoved();
   }
 
   /// Allow volume up to 200% (double) and start at normal 100%.
