@@ -46,21 +46,29 @@ jobs:
       - name: Get packages
         run: flutter pub get
 
-      - name: Patch file_picker's own compileSdk (its published Android code is stuck at 34)
+      - name: Patch every plugin's own compileSdk (some published Android modules are stuck on an old SDK)
         run: |
           CACHE="${PUB_CACHE:-$HOME/.pub-cache}"
-          FP_DIR=$(find "$CACHE/hosted" -maxdepth 2 -iname "file_picker-*" -type d | head -1)
-          echo "file_picker package dir: $FP_DIR"
-          if [ -n "$FP_DIR" ] && [ -f "$FP_DIR/android/build.gradle" ]; then
-            echo "---- before ----"
-            grep -n -i "compileSdk" "$FP_DIR/android/build.gradle" || true
-            sed -i -E 's/compileSdkVersion[[:space:]]+[0-9]+/compileSdkVersion 36/' "$FP_DIR/android/build.gradle"
-            sed -i -E 's/compileSdk([[:space:]]|=)[[:space:]]*[0-9]+/compileSdk\1 36/' "$FP_DIR/android/build.gradle"
-            echo "---- after ----"
-            grep -n -i "compileSdk" "$FP_DIR/android/build.gradle" || true
-          else
-            echo "file_picker android/build.gradle not found (nothing to patch)"
-          fi
+          for GB in "$CACHE"/hosted/*/*/android/build.gradle; do
+            [ -f "$GB" ] || continue
+            if grep -qi "compileSdk" "$GB"; then
+              sed -i -E 's/compileSdkVersion[[:space:]]+[0-9]+/compileSdkVersion 36/' "$GB"
+              sed -i -E 's/compileSdk([[:space:]]|=)[[:space:]]*[0-9]+/compileSdk\1 36/' "$GB"
+              echo "patched $GB"
+            fi
+          done
+
+      - name: Patch every plugin's own compileSdk (Kotlin DSL variant)
+        run: |
+          CACHE="${PUB_CACHE:-$HOME/.pub-cache}"
+          for GB in "$CACHE"/hosted/*/*/android/build.gradle.kts; do
+            [ -f "$GB" ] || continue
+            if grep -qi "compileSdk" "$GB"; then
+              sed -i -E 's/compileSdk\s*=\s*[0-9]+/compileSdk = 36/' "$GB"
+              sed -i -E 's/compileSdk\(([0-9]+)\)/compileSdk(36)/' "$GB"
+              echo "patched $GB"
+            fi
+          done
 
       - name: Check code (errors show at the top of the run page)
         run: |
@@ -70,8 +78,21 @@ jobs:
 
       - name: Build release APK
         run: |
-          flutter build apk --release --split-per-abi --no-shrink 2>&1 | tee build.log
-          code=${PIPESTATUS[0]}
+          code=1
+          for attempt in 1 2 3; do
+            echo "=== Build attempt $attempt ==="
+            flutter build apk --release --split-per-abi --no-shrink 2>&1 | tee build.log
+            code=${PIPESTATUS[0]}
+            if [ "$code" -eq 0 ]; then
+              break
+            fi
+            if grep -qiE "Too Many Requests|Received status code 429|Connection (reset|timed out)|Could not GET|Could not resolve" build.log; then
+              echo "Looks like a transient network error, waiting and retrying..."
+              sleep 30
+              continue
+            fi
+            break
+          done
           if [ "$code" -ne 0 ]; then
             awk '/What went wrong/{f=1} f' build.log | head -60 > wrong.log
             if [ -s wrong.log ]; then
