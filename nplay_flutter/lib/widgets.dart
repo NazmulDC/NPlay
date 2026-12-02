@@ -294,18 +294,43 @@ class SourceChip extends StatelessWidget {
   }
 }
 
+/// Small round badge shown over a tile while in multi-select mode.
+Widget selectBadge(bool selected) {
+  return Container(
+    width: 26,
+    height: 26,
+    decoration: BoxDecoration(
+      shape: BoxShape.circle,
+      color: selected ? C.blue2 : Colors.black45,
+      border: Border.all(
+        color: selected ? C.blue2 : Colors.white70,
+        width: 1.4,
+      ),
+    ),
+    child: selected
+        ? const Icon(Icons.check_rounded, size: 18, color: Colors.white)
+        : null,
+  );
+}
+
 /// Row used for videos (big thumbnail) and songs (small thumbnail).
 class MediaTile extends StatelessWidget {
   final MediaEntry entry;
   final VoidCallback onTap;
   final void Function(String action)? onAction;
   final bool inPlaylist;
+  final bool selectMode;
+  final bool selected;
+  final VoidCallback? onLongPress;
   const MediaTile({
     super.key,
     required this.entry,
     required this.onTap,
     this.onAction,
     this.inPlaylist = false,
+    this.selectMode = false,
+    this.selected = false,
+    this.onLongPress,
   });
 
   Widget _menu() {
@@ -349,6 +374,7 @@ class MediaTile extends StatelessWidget {
     if (!entry.isVideo) {
       return InkWell(
         onTap: onTap,
+        onLongPress: selectMode ? null : onLongPress,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 7, 4, 7),
           child: Row(
@@ -378,7 +404,13 @@ class MediaTile extends StatelessWidget {
                   ],
                 ),
               ),
-              _menu(),
+              if (selectMode)
+                Padding(
+                  padding: const EdgeInsets.only(right: 10),
+                  child: selectBadge(selected),
+                )
+              else
+                _menu(),
             ],
           ),
         ),
@@ -391,17 +423,28 @@ class MediaTile extends StatelessWidget {
     ].where((s) => s.isNotEmpty).join(' | ');
     return InkWell(
       onTap: onTap,
+      onLongPress: selectMode ? null : onLongPress,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 8, 4, 8),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            NThumb(
-              entry: entry,
-              width: w,
-              height: w * 0.6,
-              progress: progressOf(entry),
-              isNew: isNewMedia(entry),
+            Stack(
+              children: [
+                NThumb(
+                  entry: entry,
+                  width: w,
+                  height: w * 0.6,
+                  progress: progressOf(entry),
+                  isNew: isNewMedia(entry),
+                ),
+                if (selectMode)
+                  Positioned(
+                    right: 6,
+                    top: 6,
+                    child: selectBadge(selected),
+                  ),
+              ],
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -430,7 +473,7 @@ class MediaTile extends StatelessWidget {
                 ],
               ),
             ),
-            _menu(),
+            if (!selectMode) _menu(),
           ],
         ),
       ),
@@ -518,11 +561,17 @@ class VideoGridTile extends StatelessWidget {
   final MediaEntry entry;
   final VoidCallback onTap;
   final void Function(String action) onAction;
+  final bool selectMode;
+  final bool selected;
+  final VoidCallback? onLongPress;
   const VideoGridTile({
     super.key,
     required this.entry,
     required this.onTap,
     required this.onAction,
+    this.selectMode = false,
+    this.selected = false,
+    this.onLongPress,
   });
 
   @override
@@ -532,16 +581,39 @@ class VideoGridTile extends StatelessWidget {
         final w = box.maxWidth;
         return GestureDetector(
           onTap: onTap,
-          onLongPress: () => showTileMenu(context, entry, onAction),
+          onLongPress: selectMode
+              ? null
+              : (onLongPress ?? () => showTileMenu(context, entry, onAction)),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              NThumb(
-                entry: entry,
-                width: w,
-                height: w * 0.57,
-                progress: progressOf(entry),
-                isNew: isNewMedia(entry),
+              Stack(
+                children: [
+                  Container(
+                    decoration: selectMode && selected
+                        ? BoxDecoration(
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: C.blue2, width: 2.5),
+                          )
+                        : null,
+                    padding: selectMode && selected
+                        ? const EdgeInsets.all(2)
+                        : EdgeInsets.zero,
+                    child: NThumb(
+                      entry: entry,
+                      width: w,
+                      height: w * 0.57,
+                      progress: progressOf(entry),
+                      isNew: isNewMedia(entry),
+                    ),
+                  ),
+                  if (selectMode)
+                    Positioned(
+                      right: 6,
+                      top: 6,
+                      child: selectBadge(selected),
+                    ),
+                ],
               ),
               const SizedBox(height: 8),
               Text(

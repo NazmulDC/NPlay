@@ -122,9 +122,35 @@ Future<bool> handleTileAction(
   return false;
 }
 
+/// Actually deletes [e]'s underlying file (through MediaStore when it's a
+/// scanned asset, or straight off disk for a file opened via "Open with"),
+/// with no confirmation dialog — the caller is expected to have already
+/// confirmed with the person. Used both by the single-file "Delete" menu
+/// action and by the multi-select bulk delete.
+Future<bool> deleteEntrySilent(MediaEntry e) async {
+  bool ok = false;
+  try {
+    final asset = e.asset;
+    if (asset != null) {
+      final removed = await PhotoManager.editor.deleteWithIds([asset.id]);
+      ok = removed.contains(asset.id);
+    } else if (e.path != null) {
+      final f = File(e.path!);
+      if (f.existsSync()) f.deleteSync();
+      ok = true;
+    }
+  } catch (_) {
+    ok = false;
+  }
+  if (ok) {
+    mediaById.remove(e.id);
+    await Store.purgeId(e.id);
+  }
+  return ok;
+}
+
 /// Asks for confirmation, then permanently deletes [e]'s file from the
-/// device (through MediaStore when it's a scanned asset, or straight off
-/// disk for a file opened via "Open with").
+/// device.
 Future<bool> deleteEntry(BuildContext context, MediaEntry e) async {
   final sure = await showDialog<bool>(
     context: context,
@@ -151,28 +177,11 @@ Future<bool> deleteEntry(BuildContext context, MediaEntry e) async {
   );
   if (sure != true) return false;
 
-  bool ok = false;
-  try {
-    final asset = e.asset;
-    if (asset != null) {
-      final removed = await PhotoManager.editor.deleteWithIds([asset.id]);
-      ok = removed.contains(asset.id);
-    } else if (e.path != null) {
-      final f = File(e.path!);
-      if (f.existsSync()) f.deleteSync();
-      ok = true;
-    }
-  } catch (_) {
-    ok = false;
-  }
-
+  final ok = await deleteEntrySilent(e);
   if (!ok) {
     if (context.mounted) snack(context, 'Delete kora gelo na.');
     return false;
   }
-
-  mediaById.remove(e.id);
-  await Store.purgeId(e.id);
   if (context.mounted) snack(context, 'Deleted.');
   return true;
 }

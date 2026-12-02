@@ -29,6 +29,8 @@ class _HomePageState extends State<HomePage>
   bool _grid = true;
   String _q = '';
   String _sort = 'date';
+  bool _selectMode = false;
+  final Set<String> _selected = {};
 
   @override
   void initState() {
@@ -69,8 +71,11 @@ class _HomePageState extends State<HomePage>
       OpenIntent.rescanSystem();
       await Future.delayed(const Duration(milliseconds: 700));
       if (!mounted) return;
-      final v = await Library.scan(true);
-      final s = await Library.scan(false);
+      // Scan video + audio at the same time instead of one after another —
+      // roughly halves how long the library takes to show up.
+      final results = await Future.wait([Library.scan(true), Library.scan(false)]);
+      final v = results[0];
+      final s = results[1];
       if (!mounted) return;
       setState(() {
         _videos = v;
@@ -118,8 +123,9 @@ class _HomePageState extends State<HomePage>
         });
         return;
       }
-      final v = await Library.scan(true);
-      final s = await Library.scan(false);
+      final results = await Future.wait([Library.scan(true), Library.scan(false)]);
+      final v = results[0];
+      final s = results[1];
       if (!mounted) return;
       setState(() {
         _videos = v;
@@ -176,6 +182,75 @@ class _HomePageState extends State<HomePage>
         _songs.removeWhere((e) => e.id == id);
       }
     });
+  }
+
+  void _enterSelect(String id) {
+    setState(() {
+      _selectMode = true;
+      _selected.add(id);
+    });
+  }
+
+  void _toggleSelect(String id) {
+    setState(() {
+      if (_selected.contains(id)) {
+        _selected.remove(id);
+        if (_selected.isEmpty) _selectMode = false;
+      } else {
+        _selected.add(id);
+      }
+    });
+  }
+
+  void _exitSelect() {
+    setState(() {
+      _selectMode = false;
+      _selected.clear();
+    });
+  }
+
+  Future<void> _deleteSelected() async {
+    final ids = _selected.toList();
+    if (ids.isEmpty) return;
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: C.card,
+        title: Text('${ids.length}-ta file delete korben?'),
+        content: const Text(
+          'Ei file-gulo phone theke chirotore muche jabe. Eta আর ফিরে আনা যাবে না.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text(
+              'Delete',
+              style: TextStyle(color: Colors.redAccent),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (yes != true) return;
+
+    int ok = 0;
+    for (final id in ids) {
+      final e = mediaById[id];
+      if (e == null) continue;
+      if (await deleteEntrySilent(e)) ok++;
+    }
+    if (!mounted) return;
+    setState(() {
+      _videos.removeWhere((e) => !mediaById.containsKey(e.id));
+      _songs.removeWhere((e) => !mediaById.containsKey(e.id));
+      _selectMode = false;
+      _selected.clear();
+    });
+    snack(context, '$ok-ta file delete hoyeche.');
   }
 
   Future<void> _confirmClear() async {
@@ -380,6 +455,51 @@ class _HomePageState extends State<HomePage>
   }
 
   // ------------------------------------------------------------------
+  // Multi-select bar: shown instead of the history block while selecting
+  // videos to delete together.
+  // ------------------------------------------------------------------
+  Widget _selectBar() {
+    final list = _view(_videos);
+    final allSelected =
+        list.isNotEmpty && list.every((e) => _selected.contains(e.id));
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(6, 4, 10, 4),
+      child: Row(
+        children: [
+          IconButton(
+            icon: const Icon(Icons.close_rounded, size: 26),
+            onPressed: _exitSelect,
+          ),
+          Text(
+            '${_selected.length} ta select kora',
+            style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
+          ),
+          const Spacer(),
+          TextButton(
+            onPressed: () => setState(() {
+              if (allSelected) {
+                _selected.clear();
+              } else {
+                _selected.addAll(list.map((e) => e.id));
+              }
+            }),
+            child: Text(allSelected ? 'Unselect all' : 'Select all'),
+          ),
+          IconButton(
+            tooltip: 'Delete',
+            icon: const Icon(
+              Icons.delete_outline_rounded,
+              color: Colors.redAccent,
+              size: 26,
+            ),
+            onPressed: _selected.isEmpty ? null : _deleteSelected,
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ------------------------------------------------------------------
   // Tabs row: Video | Folder        [sort] [grid/list]
   // ------------------------------------------------------------------
   Widget _tabsRow() {
@@ -438,9 +558,13 @@ class _HomePageState extends State<HomePage>
   // Video tab: Today / Yesterday ... groups, 2-column grid or list
   // ------------------------------------------------------------------
   Widget _gridTile(List<MediaEntry> list, int i) {
+    final e = list[i];
     return VideoGridTile(
-      entry: list[i],
-      onTap: () => _open(list, i),
+      entry: e,
+      selectMode: _selectMode,
+      selected: _selected.contains(e.id),
+      onTap: () => _selectMode ? _toggleSelect(e.id) : _open(list, i),
+      onLongPress: () => _enterSelect(e.id),
       onAction: (a) => _action(a, list, i),
     );
   }
@@ -490,9 +614,13 @@ class _HomePageState extends State<HomePage>
         final idx = r as List<int>;
         if (!_grid) {
           final i = idx.first;
+          final e = list[i];
           return MediaTile(
-            entry: list[i],
-            onTap: () => _open(list, i),
+            entry: e,
+            selectMode: _selectMode,
+            selected: _selected.contains(e.id),
+            onTap: () => _selectMode ? _toggleSelect(e.id) : _open(list, i),
+            onLongPress: () => _enterSelect(e.id),
             onAction: (a) => _action(a, list, i),
           );
         }
@@ -827,7 +955,10 @@ class _HomePageState extends State<HomePage>
     return Column(
       children: [
         _header(),
-        if (!_searching) _historyBlock(),
+        if (_selectMode)
+          _selectBar()
+        else if (!_searching)
+          _historyBlock(),
         _tabsRow(),
         Expanded(
           child: TabBarView(
@@ -932,6 +1063,8 @@ class _HomePageState extends State<HomePage>
           _nav = i;
           _searching = false;
           _q = '';
+          _selectMode = false;
+          _selected.clear();
         }),
       ),
     );
