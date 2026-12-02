@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
+import 'package:sensors_plus/sensors_plus.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import 'brightness.dart';
@@ -65,6 +66,11 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
   Timer? _stuckT;
   StreamSubscription<Duration>? _posSub;
   bool _stuck = false;
+  StreamSubscription<AccelerometerEvent>? _tiltSub;
+  bool? _tiltRight;
+  DateTime? _tiltSince;
+  bool? _appliedRight;
+  DateTime? _suppressAutoUntil;
 
   @override
   void initState() {
@@ -80,6 +86,46 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
     _saveT = Timer.periodic(const Duration(seconds: 3), (_) => _save());
     _armHide();
     _armStuckWatch();
+    _startTiltWatch();
+  }
+
+  /// Physically flipping the phone 180° (left-landscape <-> right-landscape)
+  /// doesn't reliably trigger Android's own auto-rotate on a lot of
+  /// devices, so this reads the accelerometer directly and forces the
+  /// matching orientation ourselves whenever the phone is held sideways.
+  void _startTiltWatch() {
+    _tiltSub?.cancel();
+    _tiltSub = accelerometerEventStream(
+      samplingPeriod: SensorInterval.normalInterval,
+    ).listen((e) {
+      if (!mounted || !_landscape || _locked) return;
+      final suppress = _suppressAutoUntil;
+      if (suppress != null && DateTime.now().isBefore(suppress)) return;
+      // Only act when the phone is clearly held sideways (x dominates
+      // gravity over y) so this doesn't jitter while roughly upright.
+      if (e.x.abs() < 4.0 || e.x.abs() < e.y.abs()) return;
+      final right = e.x < 0;
+      if (right != _tiltRight) {
+        _tiltRight = right;
+        _tiltSince = DateTime.now();
+        return;
+      }
+      final since = _tiltSince;
+      if (since == null ||
+          DateTime.now().difference(since) < const Duration(milliseconds: 500)) {
+        return;
+      }
+      if (_appliedRight == right) return;
+      _appliedRight = right;
+      SystemChrome.setPreferredOrientations([
+        right ? DeviceOrientation.landscapeRight : DeviceOrientation.landscapeLeft,
+      ]);
+    });
+  }
+
+  void _stopTiltWatch() {
+    _tiltSub?.cancel();
+    _tiltSub = null;
   }
 
   /// If, 18 seconds after opening, the file is still only "buffering" and
@@ -115,6 +161,7 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
     _sleepT?.cancel();
     _stuckT?.cancel();
     _posSub?.cancel();
+    _tiltSub?.cancel();
     _save();
     p.setRate(1.0);
     Bright.reset();
@@ -155,6 +202,30 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
   void _rotate() {
     setState(() => _landscape = !_landscape);
     _applyOrientation();
+    if (_landscape) {
+      _appliedRight = null;
+      _tiltRight = null;
+      _startTiltWatch();
+    } else {
+      _stopTiltWatch();
+    }
+    _armHide();
+  }
+
+  // Manual override for the auto tilt-based flip above — in case the
+  // automatic detection picks the wrong side or is a bit slow, this lets
+  // the person just tap to flip it themselves. Suppresses the automatic
+  // watcher for a few seconds afterwards so it doesn't immediately flip
+  // straight back while the phone is still held the same way.
+  bool _flipSide = false;
+  void _toggleFlipSide() {
+    setState(() => _flipSide = !_flipSide);
+    _appliedRight = _flipSide;
+    _suppressAutoUntil = DateTime.now().add(const Duration(seconds: 4));
+    SystemChrome.setPreferredOrientations([
+      _flipSide ? DeviceOrientation.landscapeRight : DeviceOrientation.landscapeLeft,
+    ]);
+    _showHud(Icons.swap_horiz_rounded, 'Side change hoyeche');
     _armHide();
   }
 
@@ -673,6 +744,11 @@ class _VideoPageState extends State<VideoPage> with WidgetsBindingObserver {
                     color: _subOn ? C.blue2 : Colors.white,
                   ),
                   onPressed: _subtitleSheet,
+                ),
+                IconButton(
+                  tooltip: 'Flip side',
+                  icon: const Icon(Icons.swap_horiz_rounded, size: 26),
+                  onPressed: _toggleFlipSide,
                 ),
                 IconButton(
                   tooltip: 'Playlist',
